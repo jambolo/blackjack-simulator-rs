@@ -8,3 +8,5 @@ src-tauri/icons/
 *.md
 *.yaml
 *.yml
+src-core/strategies/
+src-core/tests/fixtures/

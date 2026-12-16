@@ -1,13 +1,27 @@
 {
   "meta": {
-    "decks": [2, 2],
+    "decks": [
+      2,
+      2
+    ],
     "peek_style": "European",
     "dealer_stands_on_soft_17": false,
     "double_after_split_allowed": false,
     "surrender_allowed": true,
     "surrender_type": "late"
   },
-  "dealer_upcards": ["2", "3", "4", "5", "6", "7", "8", "9", "10", "A"],
+  "dealer_upcards": [
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10",
+    "A"
+  ],
   "actions": {
     "hard": {
       "5": {
