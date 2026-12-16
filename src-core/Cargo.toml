@@ -3,3 +3,8 @@ name = "blackjack-simulator-rs-core"
 version = "0.0.1"
 edition = "2024"
 description = "UI-agnostic compute core. All application logic lives here; the Tauri shell stays thin."
+
+[dependencies]
+fastrand = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

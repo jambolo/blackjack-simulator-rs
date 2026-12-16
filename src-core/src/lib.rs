@@ -6,27 +6,19 @@
 //! (and its tests) here, then exposing it through a thin command in the
 //! `src-tauri` shell.
 
-/// Build the greeting shown by the sample UI.
-pub fn greeting(name: &str) -> String {
-    let name = name.trim();
-    if name.is_empty() {
-        "Hello from the Rust core!".to_string()
-    } else {
-        format!("Hello, {name}, from the Rust core!")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn greets_by_name() {
-        assert_eq!(greeting("world"), "Hello, world, from the Rust core!");
-    }
-
-    #[test]
-    fn falls_back_when_the_name_is_blank() {
-        assert_eq!(greeting("  "), "Hello from the Rust core!");
-    }
-}
+pub mod betting;
+pub mod blackjack_engine;
+pub mod card_counter;
+pub mod dealer_logic;
+pub mod error;
+pub mod export;
+pub mod multi_threaded_simulator;
+pub mod player_logic;
+pub mod report;
+pub mod rng;
+pub mod settings;
+pub mod simulator;
+pub mod strategy_loader;
+pub mod strategy_registry;
+pub mod true_count_chart;
+pub mod types;
