@@ -12,6 +12,11 @@ pub const RULES_STORAGE_KEY: &str = "blackjack-rules";
 pub const SIMULATION_CONFIG_STORAGE_KEY: &str = "simulation-config";
 pub const MIN_SHOE_COUNT: u64 = 1;
 pub const MAX_SHOE_COUNT: u64 = 100_000_000;
+pub const BATCH_COUNT_STORAGE_KEY: &str = "batch-count";
+/// Runs on a GPU are sized in batches of this many shoes.
+pub const SHOES_PER_BATCH: u64 = 1_048_576;
+pub const DEFAULT_BATCH_COUNT: u64 = 1000;
+pub const MAX_BATCH_COUNT: u64 = 100_000;
 
 /// The settings a run was started with.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -21,14 +26,29 @@ pub struct RunSettings {
     pub simulation_config: SimulationConfig,
 }
 
-/// Rounds to the nearest whole shoe count within 1..=100,000,000; the default when not finite.
-pub fn clamp_shoe_count(value: f64) -> u64 {
+// Rounds to the nearest whole number within min..=max; the default when not finite.
+fn clamp_count(value: f64, min: u64, max: u64, default: u64) -> u64 {
     if !value.is_finite() {
-        return DEFAULT_SIMULATION_CONFIG.shoe_count;
+        return default;
     }
     // Round half up, like Math.round
     let rounded = (value + 0.5).floor();
-    rounded.clamp(MIN_SHOE_COUNT as f64, MAX_SHOE_COUNT as f64) as u64
+    rounded.clamp(min as f64, max as f64) as u64
+}
+
+/// Rounds to the nearest whole shoe count within 1..=100,000,000; the default when not finite.
+pub fn clamp_shoe_count(value: f64) -> u64 {
+    clamp_count(
+        value,
+        MIN_SHOE_COUNT,
+        MAX_SHOE_COUNT,
+        DEFAULT_SIMULATION_CONFIG.shoe_count,
+    )
+}
+
+/// Rounds to the nearest whole batch count within 1..=100000; the default when not finite.
+pub fn clamp_batch_count(value: f64) -> u64 {
+    clamp_count(value, 1, MAX_BATCH_COUNT, DEFAULT_BATCH_COUNT)
 }
 
 /// Keeps each stored rule whose type and value are valid and fills the rest from the defaults.
@@ -97,6 +117,13 @@ pub fn load_simulation_config(stored: Option<&str>) -> SimulationConfig {
         })
 }
 
+/// Reads a stored batch count: the default when absent or not a number, clamped otherwise.
+pub fn load_batch_count(stored: Option<&str>) -> u64 {
+    stored
+        .and_then(|text| serde_json::from_str::<f64>(text).ok())
+        .map_or(DEFAULT_BATCH_COUNT, clamp_batch_count)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -115,6 +142,10 @@ mod tests {
         assert_eq!(SIMULATION_CONFIG_STORAGE_KEY, "simulation-config");
         assert_eq!(MIN_SHOE_COUNT, 1);
         assert_eq!(MAX_SHOE_COUNT, 100_000_000);
+        assert_eq!(BATCH_COUNT_STORAGE_KEY, "batch-count");
+        assert_eq!(SHOES_PER_BATCH, 1_048_576);
+        assert_eq!(DEFAULT_BATCH_COUNT, 1000);
+        assert_eq!(MAX_BATCH_COUNT, 100_000);
     }
 
     #[test]
@@ -130,6 +161,26 @@ mod tests {
         // Halves round up, like Math.round
         assert_eq!(clamp_shoe_count(2.5), 3);
         assert_eq!(clamp_shoe_count(3.5), 4);
+    }
+
+    #[test]
+    fn clamp_batch_count_clamps_and_rounds() {
+        assert_eq!(clamp_batch_count(0.0), 1);
+        assert_eq!(clamp_batch_count(-5.0), 1);
+        assert_eq!(clamp_batch_count(2.5), 3);
+        assert_eq!(clamp_batch_count(100_000.0), 100_000);
+        assert_eq!(clamp_batch_count(100_001.0), 100_000);
+        assert_eq!(clamp_batch_count(f64::NAN), 1000);
+    }
+
+    #[test]
+    fn load_batch_count_reads_stored_text() {
+        assert_eq!(load_batch_count(None), 1000);
+        assert_eq!(load_batch_count(Some("not json")), 1000);
+        assert_eq!(load_batch_count(Some(r#""5""#)), 1000);
+        assert_eq!(load_batch_count(Some("5")), 5);
+        assert_eq!(load_batch_count(Some("0")), 1);
+        assert_eq!(load_batch_count(Some("500000")), 100_000);
     }
 
     #[test]

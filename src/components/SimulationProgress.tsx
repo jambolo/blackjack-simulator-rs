@@ -7,9 +7,18 @@ interface SimulationProgressProps {
   currentStats?: SimulationStats;
   workerCount: number;
   isMultiThreaded: boolean;
+  /** The GPU in use, null for CPU processing, undefined while the backend looks for one. */
+  gpuName: string | null | undefined;
 }
 
-export function SimulationProgress({ progress, isRunning, currentStats, workerCount, isMultiThreaded }: SimulationProgressProps) {
+export function SimulationProgress({
+  progress,
+  isRunning,
+  currentStats,
+  workerCount,
+  isMultiThreaded,
+  gpuName,
+}: SimulationProgressProps) {
   if (!isRunning && !currentStats) return null;
 
   const formatNumber = (num: number) => {
@@ -24,6 +33,15 @@ export function SimulationProgress({ progress, isRunning, currentStats, workerCo
     const sign = num >= 0 ? '+' : '';
     return `${sign}${num.toFixed(2)} units`;
   };
+
+  let processorCaption = 'Single-threaded processing';
+  if (gpuName === undefined) {
+    processorCaption = 'Looking for a GPU...';
+  } else if (gpuName !== null) {
+    processorCaption = `GPU processing on ${gpuName}`;
+  } else if (isMultiThreaded) {
+    processorCaption = `Multi-threaded processing on ${workerCount} ${workerCount === 1 ? 'worker' : 'workers'}`;
+  }
 
   return (
     <Card variant="outlined">
@@ -95,9 +113,7 @@ export function SimulationProgress({ progress, isRunning, currentStats, workerCo
               Running optimal basic strategy simulation...
             </Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              {isMultiThreaded
-                ? `Multi-threaded processing on ${workerCount} ${workerCount === 1 ? 'worker' : 'workers'}`
-                : 'Single-threaded processing'}
+              {processorCaption}
             </Typography>
           </Box>
         )}

@@ -10,6 +10,7 @@ vi.mock('./api', () => ({
     bootstrap: vi.fn(),
     strategyInfo: vi.fn(() => new Promise(() => {})),
     effectiveWorkerCount: vi.fn(() => new Promise(() => {})),
+    gpuName: vi.fn(() => Promise.resolve(null)),
   },
 }));
 
@@ -25,11 +26,12 @@ afterEach(() => cleanup());
 describe('Root', () => {
   it('hands the stored settings text to the backend and shows the app', async () => {
     localStorage.setItem('blackjack-rules', '{"deckCount":1,"penetration":2}');
+    localStorage.setItem('batch-count', '5');
     mockApi.bootstrap.mockResolvedValue(BOOTSTRAP);
     render(<Root />);
     expect(screen.queryByText('Blackjack Simulation Tool')).toBeNull();
     expect(await screen.findByText('Blackjack Simulation Tool')).toBeTruthy();
-    expect(mockApi.bootstrap).toHaveBeenCalledWith('{"deckCount":1,"penetration":2}', null);
+    expect(mockApi.bootstrap).toHaveBeenCalledWith('{"deckCount":1,"penetration":2}', null, '5');
   });
 
   it('writes the sanitised settings back to storage', async () => {

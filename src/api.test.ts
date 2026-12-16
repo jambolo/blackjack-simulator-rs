@@ -37,8 +37,10 @@ function emit(channel: unknown, index: number, message: unknown): void {
 describe('api', () => {
   it('bootstrap passes the stored settings text', async () => {
     const calls = record(() => BOOTSTRAP);
-    await expect(api.bootstrap('{"deckCount":1}', null)).resolves.toEqual(BOOTSTRAP);
-    expect(calls).toEqual([{ cmd: 'bootstrap', args: { storedRules: '{"deckCount":1}', storedSimulationConfig: null } }]);
+    await expect(api.bootstrap('{"deckCount":1}', null, '5')).resolves.toEqual(BOOTSTRAP);
+    expect(calls).toEqual([
+      { cmd: 'bootstrap', args: { storedRules: '{"deckCount":1}', storedSimulationConfig: null, storedBatchCount: '5' } },
+    ]);
   });
 
   it('strategyInfo invokes strategy_info with the rules', async () => {
@@ -63,6 +65,18 @@ describe('api', () => {
       { cmd: 'clamp_shoe_count', args: { value: 0 } },
       { cmd: 'effective_worker_count', args: { shoeCount: 500 } },
     ]);
+  });
+
+  it.each(['Test GPU', null])('gpuName resolves to %s', async (name) => {
+    const calls = record(() => name);
+    await expect(api.gpuName()).resolves.toBe(name);
+    expect(calls).toEqual([{ cmd: 'gpu_name', args: {} }]);
+  });
+
+  it('clampBatchCount passes its number', async () => {
+    const calls = record(() => 100000);
+    await expect(api.clampBatchCount(500000)).resolves.toBe(100000);
+    expect(calls).toEqual([{ cmd: 'clamp_batch_count', args: { value: 500000 } }]);
   });
 
   it('exportResults passes the run settings and statistics', async () => {

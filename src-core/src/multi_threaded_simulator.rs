@@ -90,7 +90,7 @@ pub fn combine_stats<'a>(snapshots: impl IntoIterator<Item = &'a PartialStats>) 
     combined
 }
 
-fn panic_message(payload: Box<dyn Any + Send>) -> String {
+pub(crate) fn panic_message(payload: Box<dyn Any + Send>) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {
         (*message).to_string()
     } else if let Some(message) = payload.downcast_ref::<String>() {

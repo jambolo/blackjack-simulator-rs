@@ -6,15 +6,16 @@ import { PerformanceStats } from './PerformanceStats';
 
 afterEach(() => cleanup());
 
-function renderStats(isMultiThreaded = false, workerCount = 1) {
+function renderStats(isMultiThreaded = false, workerCount = 1, gpuName: string | null = null, endTime = 3000) {
   render(
     <ThemeProvider theme={appTheme}>
       <PerformanceStats
         startTime={1000}
-        endTime={3000}
+        endTime={endTime}
         totalHands={1000}
         isMultiThreaded={isMultiThreaded}
         workerCount={workerCount}
+        gpuName={gpuName}
       />
     </ThemeProvider>,
   );
@@ -41,6 +42,25 @@ describe('PerformanceStats', () => {
     renderStats(false, 3);
     expect(screen.getByText('1')).toBeTruthy();
     expect(screen.queryByText('3')).toBeNull();
+  });
+
+  it('shows the GPU instead of the worker count', () => {
+    renderStats(true, 3, 'Test GPU');
+    expect(screen.getByText('GPU')).toBeTruthy();
+    expect(screen.getByText('Test GPU')).toBeTruthy();
+    expect(screen.queryByText('Workers')).toBeNull();
+  });
+
+  it('shows milliseconds for runs shorter than a second', () => {
+    renderStats(false, 1, null, 1025);
+    expect(screen.getByText('0.025s')).toBeTruthy();
+    expect(screen.getByText((40000).toLocaleString())).toBeTruthy();
+  });
+
+  it('shows a finite rate for a run within one clock tick', () => {
+    renderStats(false, 1, null, 1000);
+    expect(screen.getByText('0.001s')).toBeTruthy();
+    expect(screen.getByText((1000000).toLocaleString())).toBeTruthy();
   });
 
   it('does not show CPU Cores', () => {

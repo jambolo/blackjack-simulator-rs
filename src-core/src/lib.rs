@@ -6,12 +6,14 @@
 //! (and its tests) here, then exposing it through a thin command in the
 //! `src-tauri` shell.
 
+pub mod backend;
 pub mod betting;
 pub mod blackjack_engine;
 pub mod card_counter;
 pub mod dealer_logic;
 pub mod error;
 pub mod export;
+pub mod gpu_simulator;
 pub mod multi_threaded_simulator;
 pub mod player_logic;
 pub mod report;

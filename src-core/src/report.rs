@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+use crate::backend::Run;
 use crate::betting::{BettingSummary, summarize_betting_returns};
 use crate::strategy_registry::get_strategy_data;
 use crate::true_count_chart::{TrueCountChart, true_count_chart};
@@ -30,18 +31,19 @@ pub struct SimulationReport {
     pub strategy_name: String,
     pub betting_summary: BettingSummary,
     pub true_count_chart: TrueCountChart,
+    /// The GPU that played the run, or `None` if it ran on CPU threads.
+    pub gpu_name: Option<String>,
 }
 
 /// Final statistics with the strategy name, betting-returns table and true-count chart data.
-pub fn build_report(
-    rules: &BlackjackRules,
-    stats: SimulationStats,
-) -> Result<SimulationReport, String> {
+pub fn build_report(rules: &BlackjackRules, run: Run) -> Result<SimulationReport, String> {
+    let Run { stats, gpu_name } = run;
     Ok(SimulationReport {
         strategy_name: get_strategy_data(rules)?.name.clone(),
         betting_summary: summarize_betting_returns(&stats.true_count_stats),
         true_count_chart: true_count_chart(&stats.true_count_stats),
         stats,
+        gpu_name,
     })
 }
 
@@ -56,6 +58,13 @@ mod tests {
         let mut game = BlackjackGame::with_rng(DEFAULT_RULES, create_seeded_rng(3)).unwrap();
         play_shoes(&mut game, 20, |_, _| {});
         game.stats()
+    }
+
+    fn cpu_run(stats: SimulationStats) -> Run {
+        Run {
+            stats,
+            gpu_name: None,
+        }
     }
 
     #[test]
@@ -97,7 +106,7 @@ mod tests {
     #[test]
     fn report_combines_stats_strategy_betting_and_chart() {
         let stats = seeded_stats();
-        let report = build_report(&DEFAULT_RULES, stats.clone()).unwrap();
+        let report = build_report(&DEFAULT_RULES, cpu_run(stats.clone())).unwrap();
         assert_eq!(
             report.strategy_name,
             "Basic Strategy - 4-8 decks, H17, DAS, NS"
@@ -117,7 +126,7 @@ mod tests {
 
     #[test]
     fn report_of_empty_stats_is_empty() {
-        let report = build_report(&DEFAULT_RULES, SimulationStats::default()).unwrap();
+        let report = build_report(&DEFAULT_RULES, cpu_run(SimulationStats::default())).unwrap();
         assert_eq!(report.stats, SimulationStats::default());
         assert_eq!(report.betting_summary, BettingSummary::default());
         assert_eq!(report.true_count_chart, TrueCountChart::default());
@@ -129,13 +138,17 @@ mod tests {
             deck_count: 3,
             ..DEFAULT_RULES
         };
-        let error = build_report(&rules, SimulationStats::default()).unwrap_err();
+        let error = build_report(&rules, cpu_run(SimulationStats::default())).unwrap_err();
         assert!(error.contains("No strategy chart for"), "{error}");
     }
 
     #[test]
     fn report_serializes_with_camel_case_keys() {
-        let report = build_report(&DEFAULT_RULES, seeded_stats()).unwrap();
+        let run = Run {
+            stats: seeded_stats(),
+            gpu_name: Some("Test GPU".to_string()),
+        };
+        let report = build_report(&DEFAULT_RULES, run).unwrap();
         let value = serde_json::to_value(&report).unwrap();
         let keys: Vec<&str> = value
             .as_object()
@@ -143,10 +156,17 @@ mod tests {
             .keys()
             .map(String::as_str)
             .collect();
-        assert_eq!(keys.len(), 4);
-        for key in ["stats", "strategyName", "bettingSummary", "trueCountChart"] {
+        assert_eq!(keys.len(), 5);
+        for key in [
+            "stats",
+            "strategyName",
+            "bettingSummary",
+            "trueCountChart",
+            "gpuName",
+        ] {
             assert!(keys.contains(&key), "{key}");
         }
+        assert_eq!(value["gpuName"], serde_json::json!("Test GPU"));
         assert_eq!(value["stats"]["totalShoes"], serde_json::json!(20));
         assert!(value["bettingSummary"]["avgReturnPerRound"].is_number());
         assert!(value["trueCountChart"]["bestCount"]["avgWinPerHand"].is_number());

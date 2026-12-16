@@ -7,10 +7,16 @@ import type { SimulationStats } from '@/types';
 
 afterEach(() => cleanup());
 
-function renderProgress(isMultiThreaded: boolean, workerCount: number) {
+function renderProgress(isMultiThreaded: boolean, workerCount: number, gpuName: string | null | undefined = null) {
   render(
     <ThemeProvider theme={appTheme}>
-      <SimulationProgress progress={10} isRunning={true} workerCount={workerCount} isMultiThreaded={isMultiThreaded} />
+      <SimulationProgress
+        progress={10}
+        isRunning={true}
+        workerCount={workerCount}
+        isMultiThreaded={isMultiThreaded}
+        gpuName={gpuName}
+      />
     </ThemeProvider>,
   );
 }
@@ -53,10 +59,23 @@ describe('SimulationProgress', () => {
     expect(screen.getByText('Single-threaded processing')).toBeTruthy();
   });
 
+  it('names the GPU in use', () => {
+    renderProgress(true, 3, 'Test GPU');
+    expect(screen.getByText('GPU processing on Test GPU')).toBeTruthy();
+    expect(screen.queryByText(/Multi-threaded/)).toBeNull();
+  });
+
   it.each([40, 60])('does not colour win rate %i by threshold', (rate) => {
     render(
       <ThemeProvider theme={appTheme}>
-        <SimulationProgress progress={10} isRunning={true} workerCount={1} isMultiThreaded={false} currentStats={stats(rate)} />
+        <SimulationProgress
+          progress={10}
+          isRunning={true}
+          workerCount={1}
+          isMultiThreaded={false}
+          gpuName={null}
+          currentStats={stats(rate)}
+        />
       </ThemeProvider>,
     );
     const color = window.getComputedStyle(screen.getByText(`${rate}.00%`)).color;

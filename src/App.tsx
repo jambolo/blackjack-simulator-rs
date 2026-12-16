@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Card, CardContent, Container, Divider, Snackbar, Stack, Typography } from '@mui/material';
 import { RuleConfiguration } from '@/components/RuleConfiguration';
+import { BatchConfiguration } from '@/components/BatchConfiguration';
 import { SimulationConfiguration } from '@/components/SimulationConfiguration';
 import { SimulationProgress } from '@/components/SimulationProgress';
 import { SimulationResults } from '@/components/SimulationResults';
@@ -11,7 +12,7 @@ import { api } from '@/api';
 import type { BlackjackRules, Bootstrap, RunSettings, SimulationConfig, SimulationReport, SimulationStats } from '@/types';
 import { Play, Square } from '@phosphor-icons/react';
 import { useLocalStorage } from '@/hooks/use-local-storage';
-import { RULES_STORAGE_KEY, SIMULATION_CONFIG_STORAGE_KEY } from '@/storage';
+import { BATCH_COUNT_STORAGE_KEY, RULES_STORAGE_KEY, SIMULATION_CONFIG_STORAGE_KEY } from '@/storage';
 
 type NoticeSeverity = 'success' | 'info' | 'error';
 
@@ -31,7 +32,10 @@ function App({ bootstrap }: AppProps) {
     SIMULATION_CONFIG_STORAGE_KEY,
     bootstrap.simulationConfig,
   );
+  const [batchCount, setBatchCount] = useLocalStorage<number>(BATCH_COUNT_STORAGE_KEY, bootstrap.batchCount);
   const [effectiveWorkers, setEffectiveWorkers] = useState(bootstrap.workerCount);
+  // undefined until the backend has looked for a GPU, null if there is none
+  const [gpuName, setGpuName] = useState<string | null | undefined>(undefined);
   const [isSimulating, setIsSimulating] = useState(false);
   const [progress, setProgress] = useState(0);
   const [currentStats, setCurrentStats] = useState<SimulationStats | null>(null);
@@ -62,6 +66,13 @@ function App({ bootstrap }: AppProps) {
     };
   }, [simulationConfig.shoeCount]);
 
+  useEffect(() => {
+    api.gpuName().then(setGpuName, () => setGpuName(null));
+  }, []);
+
+  // Run size: whole batches on a GPU, any number of shoes on CPU threads
+  const shoeCount = gpuName ? batchCount * bootstrap.shoesPerBatch : simulationConfig.shoeCount;
+
   const showNotice = (message: string, severity: NoticeSeverity) => {
     setNotice({ open: true, message, severity });
   };
@@ -84,7 +95,7 @@ function App({ bootstrap }: AppProps) {
     setProgress(0);
     setCurrentStats(null);
     setFinalResult(null);
-    const settings: RunSettings = { rules: { ...rules }, simulationConfig: { ...simulationConfig } };
+    const settings: RunSettings = { rules: { ...rules }, simulationConfig: { shoeCount } };
     setSimulationStartTime(Date.now());
     setSimulationEndTime(null);
 
@@ -117,9 +128,8 @@ function App({ bootstrap }: AppProps) {
         setFinalResult({ report, settings });
         setProgress(100);
         setSimulationEndTime(Date.now());
-        const shoeCount = settings.simulationConfig.shoeCount;
         showNotice(
-          `Simulation complete. Played ${stats.totalHands.toLocaleString()} hands across ${stats.totalShoes.toLocaleString()} shoes (${shoeCount.toLocaleString()} requested).`,
+          `Simulation complete. Played ${stats.totalHands.toLocaleString()} hands across ${stats.totalShoes.toLocaleString()} shoes (${settings.simulationConfig.shoeCount.toLocaleString()} requested).`,
           'success',
         );
       }
@@ -127,6 +137,8 @@ function App({ bootstrap }: AppProps) {
       const isAbort = typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError';
       if (!isAbort) {
         showNotice(`Simulation failed: ${error instanceof Error ? error.message : String(error)}`, 'error');
+        // A GPU failure switches later runs to CPU threads
+        api.gpuName().then(setGpuName, () => setGpuName(null));
       }
     } finally {
       if (abortControllerRef.current === controller) {
@@ -138,6 +150,15 @@ function App({ bootstrap }: AppProps) {
   };
 
   const simulationComplete = finalResult && !isSimulating;
+
+  let processorCaption = 'Single-threaded simulation (Web Workers unavailable)';
+  if (gpuName === undefined) {
+    processorCaption = 'Looking for a GPU...';
+  } else if (gpuName !== null) {
+    processorCaption = `GPU simulation using ${gpuName}`;
+  } else if (bootstrap.multiThreaded) {
+    processorCaption = `Multi-threaded simulation using ${effectiveWorkers} ${effectiveWorkers === 1 ? 'worker' : 'workers'}`;
+  }
 
   return (
     <Box sx={{ minHeight: '100vh', py: 6 }}>
@@ -175,16 +196,17 @@ function App({ bootstrap }: AppProps) {
                 <Box>
                   <Typography variant="h6">Simulation Control</Typography>
                   <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                    Run {simulationConfig.shoeCount.toLocaleString()} complete shoes using basic strategy
+                    {gpuName === undefined
+                      ? 'Run complete shoes using basic strategy'
+                      : `Run ${shoeCount.toLocaleString()} complete shoes using basic strategy`}
                   </Typography>
                   <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                    {bootstrap.multiThreaded
-                      ? `Multi-threaded simulation using ${effectiveWorkers} ${effectiveWorkers === 1 ? 'worker' : 'workers'}`
-                      : 'Single-threaded simulation (Web Workers unavailable)'}
+                    {processorCaption}
                   </Typography>
                 </Box>
                 <Button
                   onClick={handleStartSimulation}
+                  disabled={gpuName === undefined}
                   size="large"
                   color={isSimulating ? 'error' : 'primary'}
                   variant="contained"
@@ -199,11 +221,22 @@ function App({ bootstrap }: AppProps) {
               <Typography variant="subtitle1" sx={{ mb: 2 }}>
                 Simulation Configuration
               </Typography>
-              <SimulationConfiguration
-                simulationConfig={simulationConfig}
-                onSimulationConfigChange={setSimulationConfig}
-                disabled={isSimulating}
-              />
+              {gpuName && (
+                <BatchConfiguration
+                  batchCount={batchCount}
+                  shoesPerBatch={bootstrap.shoesPerBatch}
+                  maxBatchCount={bootstrap.maxBatchCount}
+                  onBatchCountChange={setBatchCount}
+                  disabled={isSimulating}
+                />
+              )}
+              {gpuName === null && (
+                <SimulationConfiguration
+                  simulationConfig={simulationConfig}
+                  onSimulationConfigChange={setSimulationConfig}
+                  disabled={isSimulating}
+                />
+              )}
             </CardContent>
           </Card>
 
@@ -214,6 +247,7 @@ function App({ bootstrap }: AppProps) {
               currentStats={currentStats || undefined}
               workerCount={runWorkerCount}
               isMultiThreaded={runIsMultiThreaded}
+              gpuName={gpuName}
             />
           )}
 
@@ -225,6 +259,7 @@ function App({ bootstrap }: AppProps) {
                 totalHands={finalResult.report.stats.totalHands}
                 isMultiThreaded={runIsMultiThreaded}
                 workerCount={runWorkerCount}
+                gpuName={finalResult.report.gpuName}
               />
               <SimulationResults
                 stats={finalResult.report.stats}

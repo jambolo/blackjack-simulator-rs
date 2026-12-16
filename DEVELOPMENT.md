@@ -34,7 +34,7 @@ Vendor code is split into `react`, `mui` and `recharts` chunks via `build.rolldo
 
 | Command | What it runs |
 | --- | --- |
-| `cargo test --workspace` | Core unit tests, the seeded reference test, and the shell's protocol tests |
+| `cargo test --workspace` | Core unit tests, the seeded and GPU reference tests, and the shell's protocol tests |
 | `cargo test -p blackjack-simulator-rs-core` | Core only (no Tauri system dependencies needed) |
 | `pnpm test` | UI tests (Vitest, jsdom, `@testing-library/react`) |
 
@@ -59,9 +59,15 @@ CI (`.github/workflows/ci.yml`) builds and tests on Linux, Windows and macOS for
 
 #### The seeded reference
 
-`src-core/tests/seeded_reference.rs` replays eight seeded runs and compares every statistic with `tests/fixtures/seeded-reference.json`, which was recorded from the TypeScript simulator. It pins the port to the original's behaviour. If it fails, the game logic changed; regenerate the fixture only for an intended rule change.
+`src-core/tests/seeded_reference.rs` replays eight seeded runs and compares every statistic with `tests/fixtures/seeded-reference.json`, which was recorded from the TypeScript simulator. It pins the port to the original's behavior. If it fails, the game logic changed; regenerate the fixture only for an intended rule change.
 
 `cargo run --release -p blackjack-simulator-rs-core --example seeded -- <seed> <shoes> ['<rules JSON>']` prints the statistics of one seeded run.
+
+#### The GPU reference
+
+`src-core/tests/gpu_reference.rs` replays the shader's cards through `BlackjackGame` and requires identical statistics under every rule combination. It runs on every adapter and graphics API of the machine, software renderers included, and checks nothing if there is none. On Linux without a GPU, install `mesa-vulkan-drivers` (as CI does). A change to the game logic must be made in both the Rust engine and `gpu_simulator.wgsl`.
+
+`cargo run --release -p blackjack-simulator-rs-core --example gpu -- <shoes> ['<rules JSON>']` times a run on every adapter and on the CPU threads.
 
 #### No backend in UI tests
 
@@ -86,7 +92,8 @@ The version lives in four places that must agree: `package.json`, `src-core/Carg
 src-core/                    Compute core (Rust, no UI or Tauri dependency)
 ├── strategies/              Basic strategy charts (JSON, embedded at compile time)
 ├── examples/seeded.rs       Prints the statistics of a seeded run
-├── tests/                   Seeded reference test and its fixture
+├── examples/gpu.rs          Times a run on every GPU and on the CPU
+├── tests/                   Seeded and GPU reference tests and the fixture
 └── src/
     ├── types.rs             Rules, stats, and card types; defaults
     ├── blackjack_engine.rs  Deck and hand arithmetic
@@ -96,6 +103,9 @@ src-core/                    Compute core (Rust, no UI or Tauri dependency)
     ├── betting.rs           Bet spread and betting-returns summary
     ├── true_count_chart.rs  Chart data for average win by true count
     ├── simulator.rs         BlackjackGame (one round at a time) and single-threaded runner
+    ├── backend.rs           Runs on the GPU, or on worker threads without one
+    ├── gpu_simulator.rs     GPU setup, batches, and reading the counters
+    ├── gpu_simulator.wgsl   Compute shader that plays the shoes
     ├── multi_threaded_simulator.rs  Worker threads and stats merging
     ├── rng.rs               Seeded and unseeded RNG
     ├── settings.rs          Sanitizing of stored settings; shoe-count clamp
@@ -168,7 +178,7 @@ There are three layers:
 1. Add the field to `BlackjackRules` and `DEFAULT_RULES` in `src-core/src/types.rs`, and to `BlackjackRules` in `src/types.ts`. If it constrains penetration, update `valid_penetrations`.
 2. Read it in `sanitize_rules` (`src-core/src/settings.rs`) and add a test there. A field with restricted values needs an explicit check.
 3. Add a control in `src/components/RuleConfiguration.tsx`.
-4. Implement it in `DealerLogic`, `PlayerLogic`, or `BlackjackGame::calculate_results`.
+4. Implement it in `DealerLogic`, `PlayerLogic`, or `BlackjackGame::calculate_results`, and in `gpu_simulator.wgsl` (with a flag in `build_params`). Add it to `all_rules()` in `tests/gpu_reference.rs`.
 5. If the rule changes basic strategy, add a `meta` field and charts for every combination (next section), and extend `matches()` and `ui_rule_combinations()` in `strategy_registry.rs`.
 
 ### Add a strategy

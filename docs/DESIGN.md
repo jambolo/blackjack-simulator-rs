@@ -1,6 +1,6 @@
 # Design
 
-This document explains how Blackjack Simulator (Native) works: how the UI talks to the Rust backend, how a run is split across worker threads, how each round is played, how strategy decisions are made, and how statistics are computed. For building and contributing, see [DEVELOPMENT.md](../DEVELOPMENT.md).
+This document explains how Blackjack Simulator (Native) works: how the UI talks to the Rust backend, how a run is split across the GPU or worker threads, how each round is played, how strategy decisions are made, and how statistics are computed. For building and contributing, see [DEVELOPMENT.md](../DEVELOPMENT.md).
 
 ## Goals
 
@@ -23,8 +23,9 @@ This document explains how Blackjack Simulator (Native) works: how the UI talks 
 └────────┼────────────────────────────────▲────────────────────┘
          ▼                                │
 ┌──────────────────────── src-core (Rust) ────────────────────┐
-│ run_simulation_multi_threaded()                              │
-│   MultiThreadedSimulator                                     │
+│ Backend::run_simulation()                                    │
+│   GPU found: GpuSimulator, batches of shoes in a shader      │
+│   otherwise: MultiThreadedSimulator                          │
 │     splits shoes ─────────┬───────────┬───────────┐          │
 │                           ▼           ▼           ▼          │
 │                       Worker 0    Worker 1 …  Worker N-1  (N ≤ 8 threads)
@@ -43,15 +44,17 @@ The core in `src-core` has no UI or Tauri dependency, so it is tested and run he
 
 | Command | Arguments | Result |
 | --- | --- | --- |
-| `bootstrap` | `storedRules`, `storedSimulationConfig` (raw stored text or null) | Sanitized rules and config, the defaults, `validPenetrations`, `multiThreaded`, and `workerCount` for the stored shoe count |
+| `bootstrap` | `storedRules`, `storedSimulationConfig`, `storedBatchCount` (raw stored text or null) | Sanitized rules, config and `batchCount`, the defaults, `shoesPerBatch`, `maxBatchCount`, `validPenetrations`, `multiThreaded`, and `workerCount` for the stored shoe count |
 | `strategy_info` | `rules` | `name` and `summary` of the selected chart, or an error message |
 | `clamp_shoe_count` | `value` | The value rounded and clamped to 1..100,000,000 |
+| `clamp_batch_count` | `value` | The value rounded and clamped to 1..100000 |
 | `effective_worker_count` | `shoeCount` | Number of workers a run would use |
+| `gpu_name` | none | Name of the GPU runs use, or null if they use worker threads |
 | `run_simulation` | `runId`, `rules`, `shoeCount`, `onProgress` (channel) | A `SimulationReport`, or an error `{ name, message }` |
 | `stop_simulation` | `runId` | Nothing; the run's `run_simulation` call then fails with `AbortError` |
-| `export_results` | `rules`, `simulationConfig`, `results` | `true` once written, `false` if the save dialog was cancelled |
+| `export_results` | `rules`, `simulationConfig`, `results` | `true` once written, `false` if the save dialog was canceled |
 
-A `SimulationReport` holds the final `stats`, the `strategyName`, the `bettingSummary` table and the `trueCountChart` data. Progress events on the channel are `{ progress, stats }`.
+A `SimulationReport` holds the final `stats`, the `strategyName`, the `bettingSummary` table, the `trueCountChart` data and `gpuName` (null for a run on worker threads). Progress events on the channel are `{ progress, stats }`.
 
 Errors are shaped like JavaScript errors: `name` is `AbortError`, `RangeError` or `Error`, and `api.ts` turns them into a `DOMException`, `RangeError` or `Error` with the backend's message.
 
@@ -70,21 +73,35 @@ Defined in `src-core/src/types.rs`; the UI's copies are in `src/types.ts`.
 
 ### Starting
 
-`App.tsx` calls `api.runSimulation(rules, shoeCount, onProgress, abortSignal)`, which invokes `run_simulation` with a fresh run id and a channel for progress. The command runs `run_simulation_multi_threaded(&rules, shoe_count, on_progress, &abort)` on a blocking thread and wraps the final statistics with `build_report()`.
+`App.tsx` calls `api.runSimulation(rules, shoeCount, onProgress, abortSignal)`, which invokes `run_simulation` with a fresh run id and a channel for progress. The command runs `Backend::run_simulation(&rules, shoe_count, on_progress, &abort)` on a blocking thread and wraps the finished run with `build_report()`.
 
 - The shoe count must be an integer of at least 1; otherwise the run fails with a `RangeError` (`targetShoes must be a positive integer, got <value>`).
 - If the signal is already aborted, `api.runSimulation` rejects with an `AbortError` without calling the backend.
-- A worker failure fails the run with `Worker <id> error: <message>`; nothing is re-run.
+- A worker failure fails the run with `Worker <id> error: <message>`, a GPU failure with `GPU error: <message>`; nothing is re-run.
 
-`simulator::run_simulation()` is a single-threaded runner in batches of 200 shoes with the same progress and abort behaviour. The app does not use it; it exists for debugging.
+`simulator::run_simulation()` is a single-threaded runner in batches of 200 shoes with the same progress and abort behavior. The app does not use it; it exists for debugging.
 
-### Splitting the work
+### Choosing the processor
+
+`Backend` (`backend.rs`) looks for a GPU on first use and keeps it for later runs. This can take about a second, so the UI asks for it with `gpu_name` after it is shown. `GpuSimulator::new()` takes the first usable adapter, discrete GPUs before integrated ones. Vulkan, Metal and Direct3D 12 are tried first and OpenGL only if they offer no GPU. Software renderers are skipped because the worker threads are faster. Without a GPU, runs use worker threads. After a GPU error, later runs use worker threads until the app restarts.
+
+### On the GPU
+
+`GpuSimulator` (`gpu_simulator.rs`) runs the WGSL compute shader `gpu_simulator.wgsl` through [wgpu](https://wgpu.rs/), which translates it for each graphics API. The shader needs only baseline WebGPU features and uses only 32-bit integer arithmetic, so every GPU returns the same statistics for the same seed.
+
+- **One shoe per invocation.** Each invocation plays one complete shoe. Its random generator (xoshiro128++) is seeded with a Philox4x32-10 block of the run's 64-bit seed and the shoe's index, so the result does not depend on how shoes are batched. The app uses a random seed for each run.
+- **The shoe is a set of counts.** The shader keeps the number of undealt cards of each value, packed into bytes, and draws a random one. This is equivalent to dealing from a shuffled shoe without storing it. If the shoe runs out during a round, it continues with all cards that are not in play, like `Deck`.
+- **Play** follows the same steps as `BlackjackGame` (below). `OptimizedBasicStrategy::packed_rows()` supplies the charts.
+- **Counting.** The 64 invocations of a workgroup share counters in workgroup memory and add them to the result buffer at the end. Money is counted in half units and its squares in quarter units. `read_counters()` turns the buffer into `PartialStats`; `total_returns` is each bin's net winnings times its bet.
+- **Batches.** A batch is one dispatch. The first has 4096 shoes; later ones are sized to take about 50 ms, up to 2^20 shoes. This keeps the display responsive and stays below driver timeouts. After each batch the progress callback is called and the abort flag is checked.
+
+### Splitting the work across threads
 
 `get_effective_worker_count(shoe_count)` returns `min(available_parallelism or 4, 8, shoe_count)` (at least 1). It equals the number of worker threads created. Shoes are divided evenly; the first `shoe_count % workers` workers get one extra.
 
 Each worker is a scoped thread running `run_worker_task(&task, post, &stop)`. The task is a `SimulationTask` (`rules`, `target_shoes`, `worker_id`) and runs its own `BlackjackGame`. Workers share no state except the stop flag, so there is no locking and results are independent.
 
-Each worker shuffles with its own unseeded generator (`rng::create_random_rng`). Runs aren't seeded and can't be reproduced exactly; tests inject `create_seeded_rng`.
+Each worker shuffles with its own unseeded generator (`rng::create_random_rng`). These runs aren't seeded and can't be reproduced exactly; tests inject `create_seeded_rng`.
 
 ### Messages
 
@@ -105,7 +122,7 @@ The simulator keeps each worker's latest `partial_stats` snapshot (replaced, not
 
 When every worker has sent `Complete`, the final snapshots are summed by `combine_stats()`: counters are added and the true-count maps are merged key by key. `finalize_stats()` derives win rate, house edge, and standard deviation from the totals, the callback is called with `(100, final)`, and the run returns. `api.runSimulation` makes sure the UI sees the 100% update before the promise resolves, and ignores channel messages that arrive after it settles.
 
-### Cancelling
+### Canceling
 
 Clicking **Stop** aborts the `AbortController`. `api.ts` registers the listener with `{ once: true }`, removes it when the run settles, and on abort invokes `stop_simulation`, which sets the run's abort flag. The shell keeps one flag per run id; a stop that arrives before its run has started is kept. The coordinator checks the flag at least every 20 ms, tells the workers to stop (they check before each round), and returns `Aborted`, which reaches the UI as a `DOMException` named `AbortError`. `App.tsx` treats `AbortError` as a normal stop, shows other errors as `Simulation failed: <message>`, and resets its state in `finally` only for the current run.
 
@@ -296,27 +313,31 @@ The betting returns table applies this spread after the fact. Its single source 
 
 ## UI
 
-`Root.tsx` reads the two stored settings strings (keys `blackjack-rules` and `simulation-config`), hands them to `bootstrap`, and renders `App` with the result. The backend parses and sanitizes them (`load_rules`, `load_simulation_config` in `src-core/src/settings.rs`); the UI writes the current values back to `localStorage` on every change (`useLocalStorage`).
+`Root.tsx` reads the stored settings strings (keys `blackjack-rules`, `simulation-config` and `batch-count`), hands them to `bootstrap`, and renders `App` with the result. The backend parses and sanitizes them (`load_rules`, `load_simulation_config`, `load_batch_count` in `src-core/src/settings.rs`); the UI writes the current values back to `localStorage` on every change (`useLocalStorage`).
 
-`App.tsx` holds the state: rules and shoe count, the running flag, progress, live stats, the final report, timing, the worker count, and the notification `Snackbar`. At run start `App` captures a `RunSettings` snapshot, stores it with the final report, and passes it to `SimulationResults` for the JSON export. Rule and shoe-count controls are disabled while running.
+`App.tsx` holds the state: rules, shoe count and batch count, the running flag, progress, live stats, the final report, timing, the worker count, and the notification `Snackbar`. At run start `App` captures a `RunSettings` snapshot, stores it with the final report, and passes it to `SimulationResults` for the JSON export. Rule and run-size controls are disabled while running.
+
+The run size is entered in whole batches of 1,048,576 shoes (`SHOES_PER_BATCH` in `settings.rs`) on a GPU and in shoes on worker threads; the two counts are stored separately. `App` converts batches to a shoe count, which is what `run_simulation` and the export receive. The entry unit does not affect how the GPU run is split into dispatches. Until `gpu_name` has answered, neither field is shown and **Start Simulation** is disabled.
 
 | Component | Role |
 | --- | --- |
-| `RuleConfiguration` | Rule controls; limits penetration (labelled "Decks Left at Reshuffle") to the backend's `validPenetrations` for the deck count |
+| `RuleConfiguration` | Rule controls; limits penetration (labeled "Decks Left at Reshuffle") to the backend's `validPenetrations` for the deck count |
 | `StrategyStatus` | Shows which chart `strategy_info` selects |
-| `SimulationConfiguration` | Shoe count as free text, committed on blur or Enter through `clamp_shoe_count` (1 to 100,000,000), with the message "Enter a whole number from 1 to 100,000,000" when invalid |
-| `SimulationProgress` | Progress bar plus live stats (hands, shoes, win rate, net) and `Multi-threaded processing on N workers` |
-| `PerformanceStats` | Duration, hands per second, and number of workers (`Workers` tile) |
+| `BatchConfiguration` | On a GPU: batch count through `clamp_batch_count` (1 to 100,000) and the total shoes, updated on every edit |
+| `SimulationConfiguration` | On worker threads: shoe count through `clamp_shoe_count` (1 to 100,000,000) |
+| `CountField` | Shared by both: a whole number as free text, committed on blur or Enter, with the message "Enter a whole number from 1 to <max>" when invalid |
+| `SimulationProgress` | Progress bar plus live stats (hands, shoes, win rate, net) and `GPU processing on <name>` or `Multi-threaded processing on N workers` |
+| `PerformanceStats` | Duration, hands per second, and the GPU (`GPU` tile) or number of workers (`Workers` tile) |
 | `SimulationResults` | `Overview`, `Hand Outcomes`, `Player Actions`, and `Card Counting` tabs; "Strategy Used" from the report; JSON export |
 | `TrueCountWinRates` | Average win per hand by true count from the report's `trueCountChart` (lazy-loaded Recharts chart; bins with fewer than 10 hands omitted; `Count Range` shows the smallest to largest plotted true count; bins outside the display range are listed even when nothing is plotted) |
 | `BettingReturns` | The report's `bettingSummary`: bet size and total returns per true count, with aggregated `≤ -3` and `≥ 9` tail columns; totals and the per-round average over all true counts |
 
-The caption under **Simulation Control** reads `Multi-threaded simulation using N workers`, with N from `effective_worker_count`.
+The caption under **Simulation Control** reads `GPU simulation using <name>`, or `Multi-threaded simulation using N workers` with N from `effective_worker_count` if there is no GPU.
 
 ### Export
 
-**Export JSON** calls `export_results` with the run's rules, shoe count and statistics. The backend builds the document (`build_export_json`: `exportDate`, `strategy`, `rules`, `simulationConfig`, `results`, two-space indent, numbers printed as JavaScript would), asks for a location with a native save dialog (default name `blackjack-simulation-<date>.json`), and writes the file. The UI shows "Results exported successfully" once it is written and nothing if the dialog is cancelled.
+**Export JSON** calls `export_results` with the run's rules, shoe count and statistics. The backend builds the document (`build_export_json`: `exportDate`, `strategy`, `rules`, `simulationConfig`, `results`, two-space indent, numbers printed as JavaScript would), asks for a location with a native save dialog (default name `blackjack-simulation-<date>.json`), and writes the file. The UI shows "Results exported successfully" once it is written and nothing if the dialog is canceled.
 
-`main.tsx` wraps the app in an MUI `ThemeProvider` and a `react-error-boundary` `ErrorBoundary` that renders `ErrorFallback`, whose "Try Again" clears both storage keys before resetting; `Root` then starts again from the defaults.
+`main.tsx` wraps the app in an MUI `ThemeProvider` and a `react-error-boundary` `ErrorBoundary` that renders `ErrorFallback`, whose "Try Again" clears the storage keys before resetting; `Root` then starts again from the defaults.
 
 Typography uses the system font stack (no web fonts).
