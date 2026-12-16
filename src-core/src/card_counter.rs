@@ -68,7 +68,9 @@ impl HiLoCounter {
 
     /// Running count divided by decks remaining.
     pub fn true_count(&self) -> f64 {
-        f64::from(self.running_count) / self.decks_remaining()
+        // Multiplying first leaves one rounding, so whole true counts are exact
+        let cards_remaining = f64::from(self.total_decks) * 52.0 - f64::from(self.cards_dealt);
+        f64::from(self.running_count) * 52.0 / cards_remaining.max(26.0)
     }
 
     /// True count floored to an integer (-0.5 -> -1, 1.5 -> 1).
@@ -224,5 +226,25 @@ mod tests {
                 true_count_integer: 52,
             },
         );
+    }
+
+    #[test]
+    fn floors_like_integer_division_for_every_count() {
+        for total_decks in [1, 2, 6] {
+            for remaining in 1..=total_decks * 52 {
+                for running_count in -(remaining as i32)..=remaining as i32 {
+                    let counter = HiLoCounter {
+                        running_count,
+                        cards_dealt: total_decks * 52 - remaining,
+                        total_decks,
+                    };
+                    assert_eq!(
+                        counter.true_count_integer(),
+                        (running_count * 52).div_euclid(remaining.max(26) as i32),
+                        "{running_count} with {remaining} cards remaining"
+                    );
+                }
+            }
+        }
     }
 }
