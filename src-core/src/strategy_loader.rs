@@ -149,6 +149,20 @@ impl OptimizedBasicStrategy {
         &self.name
     }
 
+    /// The charts in the layout of the GPU shader: 22 hard, 22 soft and 22 pair rows of 3-bit codes,
+    /// upcard 2 in the lowest bits. Missing cells, which play never reaches, stand.
+    pub fn packed_rows(&self) -> [u32; 3 * TOTALS] {
+        let mut rows = [0; 3 * TOTALS];
+        let tables = [&self.hard_totals, &self.soft_totals, &self.pairs];
+        for (packed, row) in rows.iter_mut().zip(tables.into_iter().flatten()) {
+            for (position, cell) in row[2..].iter().enumerate() {
+                let code = cell.unwrap_or(StrategyAction::S) as u32;
+                *packed |= code << (3 * position);
+            }
+        }
+        rows
+    }
+
     /// Pair-chart code for a pair of cards of the given value (ace = 11).
     #[inline]
     pub fn pair_code(&self, pair_value: u32, dealer_up_card: u32) -> StrategyAction {
@@ -201,6 +215,28 @@ mod tests {
         late_surrender: true,
         ..DEFAULT_RULES
     };
+
+    #[test]
+    fn packed_rows_hold_every_cell() {
+        let strategy = get_strategy(&LS).unwrap();
+        let rows = strategy.packed_rows();
+        let code = |row: usize, upcard: u32| rows[row] >> (3 * (upcard - 2)) & 7;
+        for upcard in 2..=11 {
+            for total in 4..=21 {
+                let expected = strategy.total_code(total, false, upcard) as u32;
+                assert_eq!(code(total as usize, upcard), expected);
+            }
+            for total in 12..=21 {
+                let expected = strategy.total_code(total, true, upcard) as u32;
+                assert_eq!(code(TOTALS + total as usize, upcard), expected);
+            }
+            for value in 2..=11 {
+                let expected = strategy.pair_code(value, upcard) as u32;
+                assert_eq!(code(2 * TOTALS + value as usize, upcard), expected);
+            }
+        }
+        assert_eq!(code(0, 2), StrategyAction::S as u32);
+    }
 
     #[test]
     fn resolves_every_code() {

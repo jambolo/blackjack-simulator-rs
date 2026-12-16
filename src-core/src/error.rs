@@ -10,6 +10,8 @@ pub enum SimulationError {
     Aborted,
     /// A worker failed.
     Worker { id: usize, message: String },
+    /// The GPU failed.
+    Gpu(String),
     /// The run could not start.
     Failed(String),
 }
@@ -20,7 +22,9 @@ impl SimulationError {
         match self {
             SimulationError::InvalidTargetShoes(_) => "RangeError",
             SimulationError::Aborted => "AbortError",
-            SimulationError::Worker { .. } | SimulationError::Failed(_) => "Error",
+            SimulationError::Worker { .. }
+            | SimulationError::Gpu(_)
+            | SimulationError::Failed(_) => "Error",
         }
     }
 }
@@ -52,6 +56,7 @@ impl fmt::Display for SimulationError {
             }
             SimulationError::Aborted => write!(f, "Simulation aborted"),
             SimulationError::Worker { id, message } => write!(f, "Worker {id} error: {message}"),
+            SimulationError::Gpu(message) => write!(f, "GPU error: {message}"),
             SimulationError::Failed(message) => write!(f, "{message}"),
         }
     }
@@ -78,6 +83,7 @@ mod tests {
             .name(),
             "Error"
         );
+        assert_eq!(SimulationError::Gpu("x".to_string()).name(), "Error");
         assert_eq!(SimulationError::Failed("x".to_string()).name(), "Error");
     }
 
@@ -120,6 +126,10 @@ mod tests {
             }
             .to_string(),
             "Worker 1 error: boom"
+        );
+        assert_eq!(
+            SimulationError::Gpu("boom".to_string()).to_string(),
+            "GPU error: boom"
         );
         assert_eq!(
             SimulationError::Failed("No strategy chart".to_string()).to_string(),

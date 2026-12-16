@@ -6,5 +6,7 @@ description = "UI-agnostic compute core. All application logic lives here; the T
 
 [dependencies]
 fastrand = "2"
+pollster = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan", "metal", "dx12", "gles"] }

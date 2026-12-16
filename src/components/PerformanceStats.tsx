@@ -7,12 +7,15 @@ interface PerformanceStatsProps {
   totalHands: number;
   isMultiThreaded: boolean;
   workerCount: number;
+  /** The GPU that played the run, or null if it ran on the CPU. */
+  gpuName: string | null;
 }
 
-export function PerformanceStats({ startTime, endTime, totalHands, isMultiThreaded, workerCount }: PerformanceStatsProps) {
+export function PerformanceStats({ startTime, endTime, totalHands, isMultiThreaded, workerCount, gpuName }: PerformanceStatsProps) {
   if (!startTime || !endTime) return null;
 
-  const durationSeconds = (endTime - startTime) / 1000;
+  // A GPU run can finish within the clock's 1 ms resolution
+  const durationSeconds = Math.max(endTime - startTime, 1) / 1000;
   const handsPerSecond = totalHands / durationSeconds;
   const displayedWorkers = isMultiThreaded ? workerCount : 1;
 
@@ -39,7 +42,7 @@ export function PerformanceStats({ startTime, endTime, totalHands, isMultiThread
               </Typography>
             </Box>
             <Typography variant="h6" color="primary" sx={{ fontWeight: 700 }}>
-              {durationSeconds.toFixed(1)}s
+              {durationSeconds.toFixed(durationSeconds < 1 ? 3 : 1)}s
             </Typography>
           </Box>
 
@@ -59,11 +62,11 @@ export function PerformanceStats({ startTime, endTime, totalHands, isMultiThread
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, mb: 0.5 }}>
               <Cpu size={16} />
               <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                Workers
+                {gpuName ? 'GPU' : 'Workers'}
               </Typography>
             </Box>
             <Typography variant="h6" color="primary" sx={{ fontWeight: 700 }}>
-              {displayedWorkers}
+              {gpuName ?? displayedWorkers}
             </Typography>
           </Box>
         </Box>

@@ -1,10 +1,10 @@
 # Blackjack Simulator (Native)
 
-A desktop Monte Carlo simulator for blackjack. Pick a set of casino rules, run anywhere from one to 100 million shoes of perfect basic-strategy play, and see the resulting house edge, hand outcomes, and how returns change with the Hi-Lo true count.
+A desktop Monte Carlo simulator for blackjack. Pick a set of casino rules, run anywhere from one to 100 million shoes (over a billion on a GPU) of perfect basic-strategy play, and see the resulting house edge, hand outcomes, and how returns change with the Hi-Lo true count.
 
 It is a Rust port of [blackjack-simulator](https://github.com/jambolo/blackjack-simulator): the simulation runs in a Rust core, the window is a [Tauri](https://tauri.app/) app, and only the UI is TypeScript (React). It behaves and looks the same as the original.
 
-Everything runs locally. Simulations are spread across up to 8 threads, so a 100,000-shoe run typically finishes in about a second.
+Everything runs locally. Simulations run on the GPU (any GPU with Vulkan, Metal, Direct3D 12 or OpenGL compute support), where even 100 million shoes can take only seconds. Without a usable GPU they are spread across up to 8 CPU threads, and a 100,000-shoe run typically finishes in about a second.
 
 ## What it does
 
@@ -47,11 +47,16 @@ Fixed rules: you can split up to 4 hands, double on any first two cards, and bla
 
 **Active Strategy** shows the selected chart's name (decks, H17/S17, DAS/NDAS, LS/NS, plus ENHC for European, all taken from the chart). There is one chart per combination of peek style, deck count, H17/S17, DAS and late surrender (48 charts).
 
-Rules and shoe count are saved by the app and restored the next time it starts. Invalid or unrecognised saved values fall back to the defaults, and **Try Again** on the error screen clears saved settings. **Reset to Defaults** restores 6 decks, 2 decks left at reshuffle, H17, DAS, no surrender, no ENHC.
+Rules and run size are saved by the app and restored the next time it starts. Invalid or unrecognized saved values fall back to the defaults, and **Try Again** on the error screen clears saved settings. **Reset to Defaults** restores 6 decks, 2 decks left at reshuffle, H17, DAS, no surrender, no ENHC.
 
 ### 2. Choose how many shoes to run
 
-Enter a shoe count from 1 to 100,000,000 under **Simulation Configuration**. More shoes give more precise results but take longer. 100,000 shoes is a good starting point. The value is applied when the field loses focus or Enter is pressed; out-of-range values are clamped to 1..100,000,000.
+Under **Simulation Configuration**, enter:
+
+- **On a GPU**, the number of batches, from 1 to 100,000 (1,000 by default). A batch is 1,048,576 shoes; the total number of shoes is shown as you type.
+- **On CPU threads**, the number of shoes, from 1 to 100,000,000. 100,000 shoes is a good starting point.
+
+More shoes give more precise results but take longer. The value is applied when the field loses focus or Enter is pressed; out-of-range values are clamped.
 
 ### 3. Run the simulation
 
@@ -61,7 +66,7 @@ Click **Start Simulation**. A progress bar tracks the run; click **Stop** to can
 
 When the run finishes, you'll see:
 
-- **Performance Metrics**: run time, hands per second, and number of worker threads used.
+- **Performance Metrics**: run time, hands per second, and the GPU (or number of worker threads) used.
 - **Simulation Results**, in four tabs:
   - **Overview**: house edge, net winnings in units (one unit = the initial bet), win rate (excluding pushes), average win per round, standard deviation per round (in units), and the standard error of the house edge. House edge is the player's average loss per round as a percentage of the initial bet.
   - **Hand Outcomes**: wins, losses, pushes, and blackjacks, as percentages of resolved hands (wins + losses + pushes; split hands count separately, blackjacks are included in wins).

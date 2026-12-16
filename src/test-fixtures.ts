@@ -22,6 +22,9 @@ export const BOOTSTRAP: Bootstrap = {
   simulationConfig: DEFAULT_SIMULATION_CONFIG,
   defaultRules: DEFAULT_RULES,
   defaultSimulationConfig: DEFAULT_SIMULATION_CONFIG,
+  batchCount: 1000,
+  shoesPerBatch: 1048576,
+  maxBatchCount: 100000,
   validPenetrations: VALID_PENETRATIONS,
   multiThreaded: true,
   workerCount: 3,
@@ -60,4 +63,5 @@ export const FULL_REPORT: SimulationReport = {
   strategyName: 'Basic Strategy - 4-8 decks, H17, DAS, NS',
   bettingSummary: { columns: [], totalReturns: 0, totalRounds: 0, avgReturnPerRound: 0 },
   trueCountChart: EMPTY_CHART,
+  gpuName: null,
 };

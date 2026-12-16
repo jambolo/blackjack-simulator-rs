@@ -14,13 +14,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
+use blackjack_simulator_rs_core::backend::Backend;
 use blackjack_simulator_rs_core::error::SimulationError;
 use blackjack_simulator_rs_core::export::{build_export_json, export_file_name, iso_timestamp};
 use blackjack_simulator_rs_core::multi_threaded_simulator::{
-    get_effective_worker_count, is_multi_threaded_supported, run_simulation_multi_threaded,
+    get_effective_worker_count, is_multi_threaded_supported,
 };
 use blackjack_simulator_rs_core::report::{SimulationReport, StrategyInfo, build_report};
-use blackjack_simulator_rs_core::settings::{load_rules, load_simulation_config};
+use blackjack_simulator_rs_core::settings::{
+    MAX_BATCH_COUNT, SHOES_PER_BATCH, load_batch_count, load_rules, load_simulation_config,
+};
 use blackjack_simulator_rs_core::types::{
     BlackjackRules, DECK_COUNTS, DEFAULT_RULES, DEFAULT_SIMULATION_CONFIG, SimulationConfig,
     SimulationStats, valid_penetrations,
@@ -42,6 +45,10 @@ struct Bootstrap {
     simulation_config: SimulationConfig,
     default_rules: BlackjackRules,
     default_simulation_config: SimulationConfig,
+    /// Run size on a GPU, in batches of `shoes_per_batch` shoes.
+    batch_count: u64,
+    shoes_per_batch: u64,
+    max_batch_count: u64,
     valid_penetrations: BTreeMap<u32, Vec<f64>>,
     multi_threaded: bool,
     /// Workers a run with the stored shoe count would use.
@@ -81,6 +88,9 @@ impl From<String> for CommandError {
     }
 }
 
+/// The GPU, shared by all runs.
+static BACKEND: Backend = Backend::new();
+
 /// Abort flags of the runs in flight, by run id.
 #[derive(Default)]
 struct Runs(Mutex<HashMap<u32, Arc<AtomicBool>>>);
@@ -103,6 +113,7 @@ impl Runs {
 fn build_bootstrap(
     stored_rules: Option<&str>,
     stored_simulation_config: Option<&str>,
+    stored_batch_count: Option<&str>,
 ) -> Bootstrap {
     let simulation_config = load_simulation_config(stored_simulation_config);
     Bootstrap {
@@ -110,6 +121,9 @@ fn build_bootstrap(
         simulation_config,
         default_rules: DEFAULT_RULES,
         default_simulation_config: DEFAULT_SIMULATION_CONFIG,
+        batch_count: load_batch_count(stored_batch_count),
+        shoes_per_batch: SHOES_PER_BATCH,
+        max_batch_count: MAX_BATCH_COUNT,
         valid_penetrations: DECK_COUNTS
             .into_iter()
             .map(|deck_count| (deck_count, valid_penetrations(deck_count).to_vec()))
@@ -125,8 +139,16 @@ fn build_bootstrap(
 
 /// Sanitize the stored settings text and describe the available options.
 #[tauri::command]
-fn bootstrap(stored_rules: Option<String>, stored_simulation_config: Option<String>) -> Bootstrap {
-    build_bootstrap(stored_rules.as_deref(), stored_simulation_config.as_deref())
+fn bootstrap(
+    stored_rules: Option<String>,
+    stored_simulation_config: Option<String>,
+    stored_batch_count: Option<String>,
+) -> Bootstrap {
+    build_bootstrap(
+        stored_rules.as_deref(),
+        stored_simulation_config.as_deref(),
+        stored_batch_count.as_deref(),
+    )
 }
 
 /// Name and summary of the strategy chart the rules select.
@@ -141,13 +163,27 @@ fn clamp_shoe_count(value: f64) -> u64 {
     blackjack_simulator_rs_core::settings::clamp_shoe_count(value)
 }
 
+/// Round and clamp a batch count to the allowed range.
+#[tauri::command]
+fn clamp_batch_count(value: f64) -> u64 {
+    blackjack_simulator_rs_core::settings::clamp_batch_count(value)
+}
+
 /// Number of workers a run of this many shoes uses.
 #[tauri::command]
 fn effective_worker_count(shoe_count: f64) -> usize {
     get_effective_worker_count(shoe_count)
 }
 
-/// Run a simulation on worker threads, streaming progress, until it finishes or is stopped.
+/// Name of the GPU runs use, or null if they use worker threads. The first call sets the GPU up.
+#[tauri::command]
+async fn gpu_name() -> Result<Option<String>, CommandError> {
+    tauri::async_runtime::spawn_blocking(|| BACKEND.gpu_name())
+        .await
+        .map_err(|error| CommandError::from(error.to_string()))
+}
+
+/// Run a simulation on the GPU or worker threads, streaming progress, until it finishes or is stopped.
 #[tauri::command]
 async fn run_simulation(
     runs: State<'_, Runs>,
@@ -158,7 +194,7 @@ async fn run_simulation(
 ) -> Result<SimulationReport, CommandError> {
     let abort = runs.flag(run_id);
     let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let stats = run_simulation_multi_threaded(
+        let run = BACKEND.run_simulation(
             &rules,
             shoe_count,
             |progress, stats| {
@@ -169,7 +205,7 @@ async fn run_simulation(
             },
             &abort,
         )?;
-        build_report(&rules, stats).map_err(CommandError::from)
+        build_report(&rules, run).map_err(CommandError::from)
     })
     .await;
     runs.remove(run_id);
@@ -219,7 +255,9 @@ fn main() {
             bootstrap,
             strategy_info,
             clamp_shoe_count,
+            clamp_batch_count,
             effective_worker_count,
+            gpu_name,
             run_simulation,
             stop_simulation,
             export_results
@@ -238,7 +276,7 @@ mod tests {
 
     #[test]
     fn bootstrap_serializes_to_the_wire_shape_the_frontend_expects() {
-        let value = serde_json::to_value(build_bootstrap(None, None)).unwrap();
+        let value = serde_json::to_value(build_bootstrap(None, None, None)).unwrap();
         assert_eq!(
             value,
             json!({
@@ -264,6 +302,9 @@ mod tests {
                     "lateSurrender": false
                 },
                 "defaultSimulationConfig": { "shoeCount": 100000 },
+                "batchCount": 1000,
+                "shoesPerBatch": 1048576,
+                "maxBatchCount": 100000,
                 "validPenetrations": { "1": [0.5], "2": [0.5, 1.0], "6": [0.5, 1.0, 1.5, 2.0] },
                 "multiThreaded": true,
                 "workerCount": get_effective_worker_count(100_000.0)
@@ -276,6 +317,7 @@ mod tests {
         let stored = build_bootstrap(
             Some(r#"{"deckCount":2,"penetration":2,"peekStyle":"european"}"#),
             Some(r#"{"shoeCount":0}"#),
+            Some("500000"),
         );
         assert_eq!(stored.rules.deck_count, 2);
         assert_eq!(stored.rules.penetration, 1.0);
@@ -284,10 +326,12 @@ mod tests {
             json!("european")
         );
         assert_eq!(stored.simulation_config.shoe_count, 1);
+        assert_eq!(stored.batch_count, 100_000);
 
-        let broken = build_bootstrap(Some("not json"), Some("[]"));
+        let broken = build_bootstrap(Some("not json"), Some("[]"), Some("{}"));
         assert_eq!(broken.rules, DEFAULT_RULES);
         assert_eq!(broken.simulation_config, DEFAULT_SIMULATION_CONFIG);
+        assert_eq!(broken.batch_count, 1000);
     }
 
     #[test]

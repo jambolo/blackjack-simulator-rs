@@ -102,6 +102,8 @@ export interface SimulationReport {
   strategyName: string;
   bettingSummary: BettingSummary;
   trueCountChart: TrueCountChart;
+  /** The GPU that played the run, or null if it ran on CPU threads. */
+  gpuName: string | null;
 }
 
 /** What the backend hands the UI at start. */
@@ -110,6 +112,10 @@ export interface Bootstrap {
   simulationConfig: SimulationConfig;
   defaultRules: BlackjackRules;
   defaultSimulationConfig: SimulationConfig;
+  /** Run size on a GPU, in batches of `shoesPerBatch` shoes. */
+  batchCount: number;
+  shoesPerBatch: number;
+  maxBatchCount: number;
   validPenetrations: Record<number, number[]>;
   multiThreaded: boolean;
   workerCount: number;

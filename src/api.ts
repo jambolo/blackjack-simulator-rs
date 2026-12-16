@@ -34,8 +34,12 @@ function toError(payload: unknown): Error {
 
 export const api = {
   /** Sanitize the stored settings text and fetch defaults and option lists. */
-  bootstrap(storedRules: string | null, storedSimulationConfig: string | null): Promise<Bootstrap> {
-    return invoke<Bootstrap>('bootstrap', { storedRules, storedSimulationConfig });
+  bootstrap(
+    storedRules: string | null,
+    storedSimulationConfig: string | null,
+    storedBatchCount: string | null,
+  ): Promise<Bootstrap> {
+    return invoke<Bootstrap>('bootstrap', { storedRules, storedSimulationConfig, storedBatchCount });
   },
 
   /** Name and summary of the strategy chart the rules select. Rejects with the reason if none does. */
@@ -52,9 +56,19 @@ export const api = {
     return invoke<number>('clamp_shoe_count', { value });
   },
 
+  /** Round and clamp a batch count to the allowed range. */
+  clampBatchCount(value: number): Promise<number> {
+    return invoke<number>('clamp_batch_count', { value });
+  },
+
   /** Number of workers a run of this many shoes uses. */
   effectiveWorkerCount(shoeCount: number): Promise<number> {
     return invoke<number>('effective_worker_count', { shoeCount });
+  },
+
+  /** Name of the GPU runs use, or null if they use CPU threads. The first call sets the GPU up. */
+  gpuName(): Promise<string | null> {
+    return invoke<string | null>('gpu_name');
   },
 
   /**

@@ -43,5 +43,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Strategy charts are selected by `meta` (`peek_style`, `decks` range, `dealer_stands_on_soft_17`, `double_after_split_allowed`, `surrender_allowed`) in `select_chart()`; every UI rule combination must match exactly one chart or `strategy_charts()` fails. Chart files in `src-core/strategies/` are owner-supplied: do not edit.
 - `penetration` is decks remaining at reshuffle, not a fraction of the shoe.
 - Worker count is `min(available_parallelism or 4, 8, shoe_count)`.
+- Game logic exists twice: the Rust engine and `src-core/src/gpu_simulator.wgsl`. Change both; `src-core/tests/gpu_reference.rs` requires identical statistics.
+- The shader must stay within baseline WebGPU features and 32-bit integers, so it runs on every GPU.
 - `src-core/tests/fixtures/seeded-reference.json` holds statistics recorded from the TypeScript simulator. A seeded run must reproduce them exactly; do not regenerate it from the Rust code.
 - `cargo build` of `src-tauri` needs `dist/` to exist (`pnpm build` first).
