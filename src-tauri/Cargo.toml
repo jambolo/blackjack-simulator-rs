@@ -1,6 +1,6 @@
 [package]
 name = "blackjack-simulator-rs"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 description = "Tauri shell: owns the window and exposes the compute core to the web UI."
 

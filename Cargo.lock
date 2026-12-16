@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "blackjack-simulator-rs"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "blackjack-simulator-rs-core",
  "serde",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "blackjack-simulator-rs-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "fastrand",
  "serde",
